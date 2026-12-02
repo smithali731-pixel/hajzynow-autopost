@@ -13,5 +13,78 @@
    "at": "2026-11-04T16:32:52+00:00"
   }
  },
- "skipped": {}
+ "skipped": {
+  "2026-11-02-how-to-book": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-02-19-p04": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-03-16-p05": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-04-19-p08": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-05-16-p09": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-05-19-p10": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-06-16-p11": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-06-19-p12": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-07-16-p13": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-07-19-p14": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-08-16-p15": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-08-19-p16": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-09-16-p17": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-09-19-p18": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-10-16-p19": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-10-19-p20": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-11-16-p21": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-11-19-p22": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-12-16-p23": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-12-19-p24": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-13-16-p25": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-13-19-p26": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-14-16-p27": {
+   "reason": "old batch, handled outside this repo"
+  },
+  "2026-11-14-19-p28": {
+   "reason": "old batch, handled outside this repo"
+  }
+ }
 }
