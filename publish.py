@@ -5,16 +5,17 @@ posts to Instagram only. Media is read by Meta straight from this public reposit
 
 Environment: IG_USER_ID, IG_TOKEN (page access token), GITHUB_REPOSITORY.
 """
-import json, os, sys, time, urllib.error, urllib.parse, urllib.request
+import json, os, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SCHEDULE = ROOT / "schedule.json"
 STATE = ROOT / "state.json"
-GRAPH = "https://graph.facebook.com/v21.0"
+GRAPH = "https://graph.facebook.com/v25.0"
 MIN_GAP_MIN = int(os.environ.get("MIN_GAP_MIN", "40"))  # minimum minutes between two publishes, to space out a backlog
 QUIET_START, QUIET_END = 9, 23  # only publish between 09:00 and 23:00 Baghdad time; late posts wait, never dropped
+WAIT_AHEAD_MIN = 330  # GitHub starts runs hours apart: a run this close to the next post waits for it
 RETRY_WAITS = (60, 180)  # after a failed attempt: retry in 1 minute, then again 3 minutes later
 
 
@@ -112,10 +113,32 @@ def publish(item):
     return api(f"{ig}/media_publish", {"creation_id": cid})["id"]
 
 
+def pending(schedule, state):
+    """Posts neither published nor skipped, as (time, item), oldest first."""
+    handled = {**state.get("done", {}), **state.get("skipped", {})}
+    return sorted(((datetime.fromisoformat(it["at"]), it) for it in schedule if it["id"] not in handled), key=lambda x: x[0])
+
+
+def wait_for_next(sleep=time.sleep):
+    """If the next post is due soon, wait for its exact time, then reload the repository so edits made meanwhile count."""
+    state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
+    items = pending(json.loads(SCHEDULE.read_text(encoding="utf-8")), state)
+    if not items:
+        return
+    at, it = items[0]
+    secs = (at - datetime.now(timezone.utc)).total_seconds()
+    if not 0 < secs <= WAIT_AHEAD_MIN * 60:
+        return
+    log("INFO", f"waiting {int(secs // 60)} min for {it['id']}")
+    sleep(secs + 1)
+    subprocess.run(["git", "pull", "--ff-only"], cwd=ROOT, check=True)
+
+
 def main():
     if os.environ.get("TEST_ALERT"):
         notify("🔔 تجربة تنبيهات حجزي ناو\nإذا وصلتك هذه الرسالة فالتنبيهات تعمل. أي منشور يتأخر أو يفشل سيصلك عنه تنبيه هنا.")
         return
+    wait_for_next()
     now = datetime.now(timezone.utc)
     schedule = json.loads(SCHEDULE.read_text(encoding="utf-8"))
     state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {"done": {}, "skipped": {}}
@@ -125,14 +148,7 @@ def main():
     # Every post whose time has arrived and that was never published. A missed post is
     # NEVER dropped: GitHub's cron can lag by hours, so a late post simply publishes on
     # the first run that reaches it (oldest first), spaced out below.
-    due = []
-    for it in schedule:
-        if it["id"] in state["done"] or it["id"] in state["skipped"]:
-            continue
-        at = datetime.fromisoformat(it["at"])
-        if at <= now:
-            due.append((at, it))
-    due.sort(key=lambda x: x[0])
+    due = [(at, it) for at, it in pending(schedule, state) if at <= now]
 
     if not due:
         acct = api(os.environ["IG_USER_ID"], {"fields": "username"}, "GET")
