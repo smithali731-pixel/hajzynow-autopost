@@ -1,7 +1,7 @@
 """Publish due HajzyNow posts to Instagram (@hajzynow) via the Instagram Graph API.
 
 Instagram cross-posts to the linked HajzyNow Facebook page by itself, so this script
-posts to Instagram only. Media is read by Meta straight from this public repository.
+posts to Instagram, and reels to the Facebook page too. Media is read by Meta straight from this public repository.
 
 Environment: IG_USER_ID, IG_TOKEN (page access token), GITHUB_REPOSITORY.
 """
@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent
 SCHEDULE = ROOT / "schedule.json"
 STATE = ROOT / "state.json"
 GRAPH = "https://graph.facebook.com/v25.0"
+FB_PAGE = "hajzynow"  # only the page with this username is ever posted to; the token can see other pages
 MIN_GAP_MIN = int(os.environ.get("MIN_GAP_MIN", "40"))  # minimum minutes between two publishes, to space out a backlog
 QUIET_START, QUIET_END = 9, 23  # only publish between 09:00 and 23:00 Baghdad time; late posts wait, never dropped
 WAIT_AHEAD_MIN = 330  # GitHub starts runs hours apart: a run this close to the next post waits for it
@@ -24,7 +25,7 @@ def log(level, msg):
 
 
 def api(path, params, method="POST"):
-    data = urllib.parse.urlencode({**params, "access_token": os.environ["IG_TOKEN"]}).encode()
+    data = urllib.parse.urlencode({"access_token": os.environ["IG_TOKEN"], **params}).encode()
     url = f"{GRAPH}/{path}"
     req = urllib.request.Request(url + "?" + data.decode(), method="GET") if method == "GET" \
         else urllib.request.Request(url, data=data, method="POST")
@@ -55,22 +56,22 @@ def baghdad(at):
     return datetime.fromisoformat(at).strftime("%d/%m %H:%M")
 
 
-def publish_with_retries(item, sleep=time.sleep):
+def publish_with_retries(item, sleep=time.sleep, send=None, where="انستغرام"):
     """Publish, retrying after 1 and 3 minutes; alert on every failure and on success after a failure."""
     attempts = len(RETRY_WAITS) + 1
     for n in range(1, attempts + 1):
         try:
-            pid = publish(item)
+            pid = (send or publish)(item)
             if n > 1:
-                notify(f"✅ تم نشر منشور حجزي ناو بعد المحاولة {n}\n{item['id']} (موعده {baghdad(item['at'])} بغداد)")
+                notify(f"✅ تم نشر منشور حجزي ناو على {where} بعد المحاولة {n}\n{item['id']} (موعده {baghdad(item['at'])} بغداد)")
             return pid
         except Exception as ex:
-            log("ERROR", f"{item['id']} attempt {n}/{attempts}: {ex}")
+            log("ERROR", f"{item['id']} {where} attempt {n}/{attempts}: {ex}")
             if n == attempts:
-                notify(f"❌ فشل نشر منشور حجزي ناو بعد {attempts} محاولات\n{item['id']} (موعده {baghdad(item['at'])} بغداد)\nالسبب: {str(ex)[:300]}")
+                notify(f"❌ فشل نشر منشور حجزي ناو على {where} بعد {attempts} محاولات\n{item['id']} (موعده {baghdad(item['at'])} بغداد)\nالسبب: {str(ex)[:300]}")
                 raise
             wait = RETRY_WAITS[n - 1]
-            notify(f"⚠️ منشور حجزي ناو لم ينشر في موعده\n{item['id']} (موعده {baghdad(item['at'])} بغداد)\nأعيد المحاولة بعد {wait // 60} دقيقة")
+            notify(f"⚠️ منشور حجزي ناو لم ينشر على {where} في موعده\n{item['id']} (موعده {baghdad(item['at'])} بغداد)\nأعيد المحاولة بعد {wait // 60} دقيقة")
             sleep(wait)
 
 
@@ -113,6 +114,43 @@ def publish(item):
     return api(f"{ig}/media_publish", {"creation_id": cid})["id"]
 
 
+def facebook_page():
+    """(page id, page token) of the HajzyNow page. Raises if the token cannot reach it."""
+    pages = api("me/accounts", {"fields": "username,access_token", "limit": "100"}, "GET").get("data", [])
+    for pg in pages:
+        if (pg.get("username") or "").lower() == FB_PAGE and pg.get("access_token"):
+            return pg["id"], pg["access_token"]
+    raise RuntimeError(f"facebook page {FB_PAGE} not reachable with this token")
+
+
+def publish_facebook(item, tries=30, pause=10):
+    """Publish a reel to the Facebook page: open a session, upload the file, then publish."""
+    page, token = facebook_page()
+    video = (ROOT / "media" / item["media"][0]).read_bytes()
+    vid = api(f"{page}/video_reels", {"upload_phase": "start", "access_token": token})["video_id"]
+    url = f"{GRAPH.replace('graph.facebook.com', 'rupload.facebook.com/video-upload')}/{vid}"
+    req = urllib.request.Request(url, data=video, method="POST",
+                                 headers={"Authorization": f"OAuth {token}", "offset": "0", "file_size": str(len(video)),
+                                          "Content-Type": "application/octet-stream"})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            r.read()
+    except urllib.error.HTTPError as ex:
+        raise RuntimeError(f"facebook upload: HTTP {ex.code} {ex.read().decode()[:400]}") from None
+    api(f"{page}/video_reels", {"upload_phase": "finish", "video_id": vid, "video_state": "PUBLISHED",
+                                "description": item.get("caption", ""), "access_token": token})
+    for _ in range(tries):
+        st = api(vid, {"fields": "status", "access_token": token}, "GET").get("status", {})
+        if st.get("publishing_phase", {}).get("status") == "complete":
+            return vid
+        if st.get("video_status") == "error":
+            raise RuntimeError(f"facebook reel {vid} failed: {st}")
+        time.sleep(pause)
+    # Not an error: retrying here could publish the same reel twice.
+    log("WARN", f"facebook reel {vid} accepted but still processing")
+    return vid
+
+
 def pending(schedule, state):
     """Posts neither published nor skipped, as (time, item), oldest first."""
     handled = {**state.get("done", {}), **state.get("skipped", {})}
@@ -153,6 +191,11 @@ def main():
     if not due:
         acct = api(os.environ["IG_USER_ID"], {"fields": "username"}, "GET")
         log("INFO", f"nothing due; token OK for @{acct.get('username')}")
+        try:
+            facebook_page()
+            log("INFO", f"facebook page {FB_PAGE} OK")
+        except Exception as ex:
+            log("WARN", f"facebook check: {ex}")
         STATE.write_text(json.dumps(state, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         sys.exit(0)
 
@@ -183,6 +226,15 @@ def main():
         log("ERROR", f"{it['id']}: {ex}")
 
     STATE.write_text(json.dumps(state, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    if not failed and it.get("type") == "reel":  # Instagram is saved above, so a Facebook failure never reposts it
+        try:
+            fid = publish_with_retries(it, send=publish_facebook, where="فيسبوك")
+            state["done"][it["id"]]["facebook_id"] = fid
+            log("INFO", f"published {it['id']} on facebook -> {fid}")
+            STATE.write_text(json.dumps(state, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        except Exception as ex:
+            failed = True
+            log("ERROR", f"{it['id']} facebook: {ex}")
     sys.exit(1 if failed else 0)
 
 
